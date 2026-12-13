@@ -51,9 +51,12 @@
     document.addEventListener('click', carryCampaign, true);
     document.addEventListener('auxclick', carryCampaign, true);
     vercelAnalytics = createVercelAnalytics({ window });
-    // Loaded only after the visitor allows usage analytics (see loadAnalytics).
+    // Delay the first PostHog event until the authority has checked the stored account.
+    const sessionReady = auth.current.token && !sensitivePath(window.location.pathname) &&
+      !['/signup-complete', '/login-complete'].includes(window.location.pathname)
+      ? auth.refreshSession() : undefined;
     posthog = createPosthogAnalytics({
-      window,
+      window, sessionReady,
       key: env.PUBLIC_NALANA_POSTHOG_KEY || undefined,
       host: env.PUBLIC_NALANA_POSTHOG_HOST || undefined,
       labels: () => campaignContext(window, { usage: true })
@@ -67,9 +70,6 @@
     funnel = createFunnelSession({ storage: browserStorage(window), broadcast: message => channel?.postMessage(message), attribution: () => cleanAttribution(new URLSearchParams(window.location.search)) });
     setActiveFunnel(funnel);
     if (channel) channel.onmessage = event => funnel.remoteChanged(event.data);
-    // Validate a restored session against the account authority on public pages too.
-    if (auth.current.token && !sensitivePath(window.location.pathname) &&
-        !['/signup-complete', '/login-complete'].includes(window.location.pathname)) void auth.refreshSession();
     const unsubscribe = auth.subscribe(session => {
       void funnel.authChanged(session.user?.id ? `${session.user.id}:${session.sessionEpoch}` : null, session.token, session.user?.id ?? null);
       // Join this browser to the account's internal id (never email or name) once consent allows it.
