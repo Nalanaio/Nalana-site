@@ -61,7 +61,10 @@ function scrub(bag, drop) {
  */
 export function sanitizeEvent(event, { window, labels = () => ({}) }) {
   if (!event || typeof event !== 'object' || privatePath(window.location.pathname)) return null;
-  const drop = key => CAMPAIGN_KEY.test(key) || REFERRER_KEYS.has(key);
+  if (event.event !== '$identify' && containsAddress(event.properties?.email)) return null;
+  // Only the account service may set person properties. Keep anonymous merge IDs.
+  const drop = key => CAMPAIGN_KEY.test(key) || REFERRER_KEYS.has(key)
+    || /^\$?(?:email|name|first_name|last_name|display_name|full_name|set|set_once)$/i.test(key);
   const properties = scrub(event.properties, drop) ?? {};
   for (const key of URL_KEYS) {
     if (properties[key] === undefined) continue;
@@ -71,13 +74,8 @@ export function sanitizeEvent(event, { window, labels = () => ({}) }) {
   }
   Object.assign(properties, labels(), { $geoip_disable: true });
   const result = { ...event, properties };
-  if (event.$set) result.$set = scrub(event.$set, drop);
-  if (event.$set_once) {
-    result.$set_once = scrub(event.$set_once, drop);
-    for (const key of URL_KEYS) if (typeof result.$set_once[key] === 'string') {
-      try { result.$set_once[key] = withoutQuery(result.$set_once[key]); } catch { delete result.$set_once[key]; }
-    }
-  }
+  delete result.$set;
+  delete result.$set_once;
   return containsAddress(result) || containsAddress(window.location.pathname) ? null : result;
 }
 
@@ -116,9 +114,9 @@ export function posthogConfig({ host, window, labels = undefined }) {
  * One controller per document. posthog-js is imported dynamically and only after
  * the visitor has granted usage analytics, so declining (or never choosing) means
  * the SDK is never downloaded, run or given storage.
- * @param {{ window: any, load?: () => Promise<any>, key?: string, host?: string, labels?: () => Record<string, any> }} options
+ * @param {{ window: any, sessionReady?: Promise<unknown>, load?: () => Promise<any>, key?: string, host?: string, labels?: () => Record<string, any> }} options
  */
-export function createPosthogAnalytics({ window, load = () => import('posthog-js'), key = POSTHOG_KEY, host = POSTHOG_HOST, labels }) {
+export function createPosthogAnalytics({ window, sessionReady, load = () => import('posthog-js'), key = POSTHOG_KEY, host = POSTHOG_HOST, labels }) {
   let granted = false;
   let client;
   let sdk;
@@ -180,6 +178,10 @@ export function createPosthogAnalytics({ window, load = () => import('posthog-js
   }
 
   async function boot() {
+    if (sessionReady) {
+      await sessionReady;
+      if (!permitted()) return;
+    }
     sdk ||= await (async () => { const module = await load(); return module?.default ?? module; })();
     // Consent or the route can change while the SDK chunk is loading.
     if (!permitted()) return;
@@ -244,9 +246,9 @@ export function createPosthogAnalytics({ window, load = () => import('posthog-js
     async syncAccount(account) {
       const id = account === null ? null : accountDistinctId(account);
       if (account !== null && id === null) return false;
-      const signedOut = id === null && typeof wanted === 'string';
+      const leavingAccount = typeof wanted === 'string' && wanted !== id;
       wanted = id;
-      if (signedOut) {
+      if (leavingAccount) {
         queue = [];
         if (!client) purge(); // Logout can happen on /account where the SDK never loads.
       }

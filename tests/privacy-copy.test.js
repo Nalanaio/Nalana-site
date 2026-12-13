@@ -12,7 +12,7 @@ test('privacy and cookie policies disclose PostHog under the usage analytics cho
   for (const page of [privacy, cookies]) assert.match(page, /Google Analytics, Vercel Web Analytics and PostHog/);
   assert.match(privacy, /PostHog Cloud \(United States\)/);
   assert.match(privacy, /earlier activity in the session, to your account ID/);
-  assert.match(privacy, /account service sends PostHog your name, email address, signup time and source, and internal or test status/);
+  assert.match(privacy, /signup time and source when known[\s\S]*does not send PostHog your name or email address/);
   assert.match(privacy, /IP-based location lookup turned off/);
   assert.match(cookies, /keys that begin with ph_/);
 });
