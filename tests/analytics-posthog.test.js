@@ -276,8 +276,8 @@ test('sanitizeEvent drops sensitive routes and strips queries, referrers and ad-
   assert.equal(result.properties.$initial_utm_campaign, undefined);
   assert.equal(result.properties.$geoip_disable, true);
   assert.equal(result.properties.keep, 1);
-  assert.deepEqual(result.$set, { plan: 'free' });
-  assert.deepEqual(result.$set_once, { $initial_current_url: 'https://www.nalana.io/' });
+  assert.equal(result.$set, undefined);
+  assert.equal(result.$set_once, undefined);
   assert.equal(raw.properties.gclid, 'abc', 'input is not mutated');
   assert.equal(JSON.stringify(result).includes('private'), false);
   assert.equal(JSON.stringify(result).includes('secret'), false);
@@ -465,4 +465,74 @@ test('download channel toggles and channel-tagged download clicks follow the sam
   ]);
   const gtag = p.window.dataLayer.map(item => Array.from(item)).filter(command => command[0] === 'event' && command[1] === 'download_clicked');
   assert.deepEqual(gtag.map(command => command[2].download_channel), ['beta', undefined]);
+});
+
+
+test('a restored UUID is identified once per document, with no profile data from the client', async () => {
+  const s = surface();
+  s.sdk.distinct = ACCOUNT;
+  s.sdk.state = 'identified';
+  await s.controller.syncAccount(ACCOUNT);
+  await s.controller.update(grant);
+  await s.controller.syncAccount(ACCOUNT);
+  assert.deepEqual(s.sdk.calls.filter(call => call[0] === 'identify'), [['identify', ACCOUNT]]);
+});
+
+test('logout on a sensitive page clears persisted identity without loading vendors', async () => {
+  const s = surface('https://www.nalana.io/account', { entries: { ph_account: 'old', other: 'keep' } });
+  await s.controller.update(grant);
+  await s.controller.syncAccount(ACCOUNT);
+  await s.controller.syncAccount(null);
+  assert.deepEqual(Object.keys(s.window.localStorage), ['other']);
+  assert.equal(s.loads(), 0);
+});
+
+test('addresses in event metadata or URL paths never pass the final gate', () => {
+  const window = { location: new URL('https://www.nalana.io/') };
+  for (const properties of [{ email: 'name@example.org' }, { nested: { value: 'name@example.org' } },
+    { $current_url: 'https://www.nalana.io/name%40example.org' }, { $pathname: '/name%2540example.org' }]) {
+    assert.equal(sanitizeEvent({ event: '$pageview', properties }, { window }), null);
+  }
+});
+
+test('browser keeps the merge and strips client person updates and contact details', () => {
+  const window = { location: new URL('https://www.nalana.io/') };
+  const result = sanitizeEvent({ event: '$identify', $set: { email: 'private@example.org' },
+    $set_once: { name: 'Private' }, properties: { $anon_distinct_id: 'anon', distinct_id: 'uid',
+      $set: { name: 'Private' }, $set_once: { email: 'private@example.org' },
+      email: 'private@example.org', name: 'Private' } }, { window });
+  assert.deepEqual(result, { event: '$identify', properties: {
+    $anon_distinct_id: 'anon', distinct_id: 'uid', $geoip_disable: true } });
+});
+
+test('session restore resets a stale persisted identity before the first queued pageview', async () => {
+  const sdk = fakeSdk();
+  sdk.state = 'identified';
+  sdk.distinct = 'previous-account';
+  const { promise, resolve } = Promise.withResolvers();
+  const { window } = surface();
+  const controller = createPosthogAnalytics({ window, sessionReady: promise, load: async () => sdk });
+  const start = controller.update(grant);
+  controller.pageview('/');
+  await new Promise(done => setImmediate(done));
+  assert.equal(sdk.inits.length, 0);
+  const synced = controller.syncAccount(ACCOUNT);
+  resolve(true);
+  await Promise.all([start, synced]);
+  assert.deepEqual(sdk.calls, [['reset'], ['identify', ACCOUNT], ['capture', '$pageview', {}]]);
+});
+
+test('switching accounts during SDK loading drops the previous account queue', async () => {
+  const sdk = fakeSdk();
+  const { promise, resolve } = Promise.withResolvers();
+  const { window } = surface();
+  const controller = createPosthogAnalytics({ window, load: () => promise });
+  await controller.syncAccount(ACCOUNT);
+  const start = controller.update(grant);
+  controller.capture('first account only');
+  const next = '12345678-0000-4000-8000-000000000001';
+  const switched = controller.syncAccount(next);
+  resolve(sdk);
+  await Promise.all([start, switched]);
+  assert.deepEqual(sdk.calls, [['identify', next]]);
 });

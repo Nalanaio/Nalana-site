@@ -8,10 +8,11 @@ test('privacy explains accounts and optional tracking without false anonymous or
   for (const phrase of ['We do not collect personal information', 'not linked to your identity', 'all data is anonymized before transmission']) assert.equal(privacy.includes(phrase), false, phrase);
   assert.match(privacy, /revok[\w]*[\s\S]*historical/i);
 });
-test('privacy and cookie policies disclose PostHog under the usage analytics choice, with account-ID linking and no email or name', () => {
+test('privacy and cookie policies disclose PostHog under the usage analytics choice, with account linking and server-managed profiles', () => {
   for (const page of [privacy, cookies]) assert.match(page, /Google Analytics, Vercel Web Analytics and PostHog/);
   assert.match(privacy, /PostHog Cloud \(United States\)/);
-  assert.match(privacy, /internal account ID, not your email address or name/);
+  assert.match(privacy, /earlier activity in the session, to your account ID/);
+  assert.match(privacy, /signup time and source when known[\s\S]*does not send PostHog your name or email address/);
   assert.match(privacy, /IP-based location lookup turned off/);
   assert.match(cookies, /keys that begin with ph_/);
 });
