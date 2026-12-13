@@ -31,6 +31,11 @@ export function accountDistinctId(value) {
 // Account, recovery and operator routes (SENSITIVE_PATH) plus the API prefix never report.
 const privatePath = pathname => sensitivePath(pathname) || pathname.startsWith('/api/');
 
+// Reject raw or percent-encoded addresses, including nested SDK metadata.
+function containsAddress(value) {
+  return /@|%(?:25)*40/i.test(JSON.stringify(value));
+}
+
 function pathOf(url) {
   try { return new URL(url).pathname; } catch { return null; }
 }
@@ -73,7 +78,7 @@ export function sanitizeEvent(event, { window, labels = () => ({}) }) {
       try { result.$set_once[key] = withoutQuery(result.$set_once[key]); } catch { delete result.$set_once[key]; }
     }
   }
-  return result;
+  return containsAddress(result) || containsAddress(window.location.pathname) ? null : result;
 }
 
 /** SDK options for events only: no autocapture, replay, surveys, flags or external scripts. */
@@ -119,6 +124,7 @@ export function createPosthogAnalytics({ window, load = () => import('posthog-js
   let sdk;
   let booting;
   let wanted; // undefined: unknown, null: signed out, string: account UUID
+  let applied;
   let lastPageview;
   let queue = [];
 
@@ -136,6 +142,7 @@ export function createPosthogAnalytics({ window, load = () => import('posthog-js
 
   function stopClient() {
     queue = [];
+    applied = undefined;
     lastPageview = undefined;
     booting = undefined;
     if (!client) return;
@@ -159,11 +166,15 @@ export function createPosthogAnalytics({ window, load = () => import('posthog-js
       const identified = client.get_property?.('$user_state') === 'identified';
       if (wanted === null) {
         // Signed out here or in a document where PostHog never loaded.
-        if (identified) client.reset();
+        if (identified) client.reset(true);
+        applied = null;
         return true;
       }
-      if (identified && client.get_distinct_id?.() !== wanted) client.reset();
-      if (client.get_distinct_id?.() !== wanted) client.identify(wanted);
+      if (identified && client.get_distinct_id?.() !== wanted) client.reset(true);
+      // Reassert a restored session once per document, including a persisted UUID.
+      // Only the server supplies person properties.
+      if (applied !== wanted || client.get_distinct_id?.() !== wanted) client.identify(wanted);
+      applied = wanted;
       return true;
     } catch { return false; }
   }
@@ -233,7 +244,12 @@ export function createPosthogAnalytics({ window, load = () => import('posthog-js
     async syncAccount(account) {
       const id = account === null ? null : accountDistinctId(account);
       if (account !== null && id === null) return false;
+      const signedOut = id === null && typeof wanted === 'string';
       wanted = id;
+      if (signedOut) {
+        queue = [];
+        if (!client) purge(); // Logout can happen on /account where the SDK never loads.
+      }
       if (!permitted()) return false;
       if (!client && booting) { try { await booting; } catch { return false; } }
       if (!client || wanted !== id) return false;

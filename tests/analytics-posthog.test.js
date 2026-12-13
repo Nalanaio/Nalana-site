@@ -466,3 +466,31 @@ test('download channel toggles and channel-tagged download clicks follow the sam
   const gtag = p.window.dataLayer.map(item => Array.from(item)).filter(command => command[0] === 'event' && command[1] === 'download_clicked');
   assert.deepEqual(gtag.map(command => command[2].download_channel), ['beta', undefined]);
 });
+
+
+test('a restored UUID is identified once per document, with no profile data from the client', async () => {
+  const s = surface();
+  s.sdk.distinct = ACCOUNT;
+  s.sdk.state = 'identified';
+  await s.controller.syncAccount(ACCOUNT);
+  await s.controller.update(grant);
+  await s.controller.syncAccount(ACCOUNT);
+  assert.deepEqual(s.sdk.calls.filter(call => call[0] === 'identify'), [['identify', ACCOUNT]]);
+});
+
+test('logout on a sensitive page clears persisted identity without loading vendors', async () => {
+  const s = surface('https://www.nalana.io/account', { entries: { ph_account: 'old', other: 'keep' } });
+  await s.controller.update(grant);
+  await s.controller.syncAccount(ACCOUNT);
+  await s.controller.syncAccount(null);
+  assert.deepEqual(Object.keys(s.window.localStorage), ['other']);
+  assert.equal(s.loads(), 0);
+});
+
+test('addresses in event metadata or URL paths never pass the final gate', () => {
+  const window = { location: new URL('https://www.nalana.io/') };
+  for (const properties of [{ email: 'name@example.org' }, { nested: { value: 'name@example.org' } },
+    { $current_url: 'https://www.nalana.io/name%40example.org' }, { $pathname: '/name%2540example.org' }]) {
+    assert.equal(sanitizeEvent({ event: '$pageview', properties }, { window }), null);
+  }
+});

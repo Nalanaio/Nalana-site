@@ -25,7 +25,7 @@
   let choice;
   function updateChoice(value) {
     choice = value;
-    if (window.location.pathname === '/signup-complete') return;
+    if (['/signup-complete', '/login-complete'].includes(window.location.pathname)) return;
     if (!funnel) return;
     if (value.usage && env.PUBLIC_NALANA_FUNNEL_ENABLED === 'true') void funnel.grant(); else void funnel.revoke();
     loadAnalytics({ document, window, choice: value, pathname: window.location.pathname, enabled: env.PUBLIC_NALANA_VENDOR_ANALYTICS_ENABLED === 'true', posthog });
@@ -67,10 +67,13 @@
     funnel = createFunnelSession({ storage: browserStorage(window), broadcast: message => channel?.postMessage(message), attribution: () => cleanAttribution(new URLSearchParams(window.location.search)) });
     setActiveFunnel(funnel);
     if (channel) channel.onmessage = event => funnel.remoteChanged(event.data);
+    // Validate a restored session against the account authority on public pages too.
+    if (auth.current.token && !sensitivePath(window.location.pathname) &&
+        !['/signup-complete', '/login-complete'].includes(window.location.pathname)) void auth.refreshSession();
     const unsubscribe = auth.subscribe(session => {
       void funnel.authChanged(session.user?.id ? `${session.user.id}:${session.sessionEpoch}` : null, session.token, session.user?.id ?? null);
       // Join this browser to the account's internal id (never email or name) once consent allows it.
-      void posthog?.syncAccount(session.user?.id ?? null);
+      if (!session.loading) void posthog?.syncAccount(session.user?.id ?? null);
     });
     if (choice) updateChoice(choice);
     const interval = setInterval(() => { void funnel.refresh(); void funnel.queue.flush(); }, 60000);

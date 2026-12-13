@@ -5,6 +5,7 @@
   import { page } from '$app/state';
   import { get } from 'svelte/store';
   import * as env from '$app/env/public';
+  import { browserStorage, readChoice } from '#lib/analytics/consent.js';
   import { queueSignupMeasurement } from '#lib/analytics/attribution.js';
   import { auth } from '#lib/stores/auth.js';
   import EmailVerifyPanel from '#lib/components/EmailVerifyPanel.svelte';
@@ -124,6 +125,15 @@
         return;
       }
 
+      // Credential pages never load vendors. Use a clean document before entering /account.
+      if (env.PUBLIC_NALANA_VENDOR_ANALYTICS_ENABLED === 'true' && auth.canRestoreSession() &&
+          readChoice(browserStorage(window)).usage) {
+        try {
+          window.sessionStorage.setItem('nalana_login_next', postLoginPath());
+          window.location.replace('/login-complete');
+          return;
+        } catch { /* Blocked storage must not delay sign-in. */ }
+      }
       goto(postLoginPath());
     } catch {
       error = 'Network error. Please try again.';
